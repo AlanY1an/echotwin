@@ -62,8 +62,7 @@ class VoiceSession:
     # Conversation history (Claude messages format)
     dialogue: list[dict] = field(default_factory=list)
 
-    # Emotion side-channel (streaming ASR mode): latest emotion backfilled by
-    # SenseVoice in the background, lags one turn behind
+    # Latest completed background emotion result (may lag the current utterance).
     last_emotion: dict[int, str] = field(default_factory=dict)
 
     # --- Organic multi-user conversation state (used when organic.enabled) ---

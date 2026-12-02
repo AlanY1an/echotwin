@@ -1031,28 +1031,22 @@ class VoiceAgentBot(discord.Client):
         return random.choice(cands) if cands else None
 
     def _spawn_emotion_sidecar(self, session, user_id: int, pcm_48k: bytes) -> None:
-        """SenseVoice side-channel emotion backfill (streaming ASR has no emotion tags).
+        """Background emotion backfill; a reply uses the latest completed result.
 
-        Doesn't block the reply; the result is written to session.last_emotion
-        and only takes effect on the **next** turn — this turn's LLM message is
-        already sent before the side-channel finishes. The class-level inference
-        lock keeps it serialized with other generate calls."""
+        This does not wait for same-utterance emotion before dispatching an LLM
+        request. Immutable audio snapshots keep concurrent speakers separate.
+        """
         if not pcm_48k:
             return
-        if not hasattr(self, "_sidecar_asr"):
-            from .providers.asr.funasr_local import FunASRLocal
-            f = self.config.asr.funasr_local
-            self._sidecar_asr = FunASRLocal(
-                model_dir=f.model_dir, device=f.device, language=f.language
-            )
+        if not hasattr(self, "_emotion_provider"):
+            from .providers.emotion import make_emotion_provider
+            self._emotion_provider = make_emotion_provider(self.config.asr)
 
         async def _run():
             import time as _t
             t0 = _t.monotonic()
             try:
-                await self._sidecar_asr.preload()
-                await self._sidecar_asr.feed_audio(pcm_48k)
-                result = await self._sidecar_asr.end_utterance()
+                result = await self._emotion_provider.analyze(pcm_48k)
                 if result is not None:
                     session.last_emotion[user_id] = result.emotion
                     logger.info(
@@ -1515,7 +1509,7 @@ class VoiceAgentBot(discord.Client):
                     logger.warning(f"[tts] pre-open failed: {e}")
                     pre_tts, pre_tts_open = None, None
 
-            # Emotion sidecar (streaming ASR has no emotion labels)
+            # Emotion sidecar (Qwen and streaming ASR have no emotion labels)
             if (
                 self.config.asr.emotion_sidecar
                 and getattr(asr, "last_utterance_pcm", b"")

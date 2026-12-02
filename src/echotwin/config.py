@@ -112,12 +112,25 @@ class SherpaStreamCfg(BaseModel):
     num_threads: int = 2
 
 
+class Emotion2vecCfg(BaseModel):
+    device: str = "cpu"
+    min_confidence: float = Field(default=0.5, ge=0.0, le=1.0)
+
+
+class Qwen3MLXCfg(BaseModel):
+    max_tokens: int = Field(default=256, ge=16, le=2048)
+
+
 class ASRCfg(BaseModel):
-    provider: str = "sherpa_stream"  # sherpa_stream (streaming, default) / funasr_local (batch)
+    # Portable fallback when omitted; the Mac deployment selects qwen3_mlx in YAML.
+    provider: str = "sherpa_stream"  # qwen3_mlx / sherpa_stream / funasr_local
+    qwen3_mlx: Qwen3MLXCfg = Field(default_factory=Qwen3MLXCfg)
     funasr_local: FunASRCfg = Field(default_factory=FunASRCfg)
     sherpa_stream: SherpaStreamCfg = Field(default_factory=SherpaStreamCfg)
-    # In streaming mode, backfill emotion via a SenseVoice side-channel (lags one turn, doesn't block the reply)
+    # Background emotion analysis does not block the reply.
     emotion_sidecar: bool = True
+    emotion_provider: str = Field(default="sensevoice", pattern="^(sensevoice|emotion2vec)$")
+    emotion2vec: Emotion2vecCfg = Field(default_factory=Emotion2vecCfg)
 
 
 class ClaudeHaikuCfg(BaseModel):
