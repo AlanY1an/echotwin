@@ -9,6 +9,12 @@ separated into **deliberate conversation-design waits** vs **pipeline cost**.
   deployment condition — a datacenter deploy would shave LLM round-trips).
 - Every number below is reproducible: `scripts/bench_latency.py` and
   `scripts/bench_llm_models.py`.
+- **Configuration measured:** `asr.provider: sherpa_stream` (sherpa-onnx
+  streaming zipformer, speculative LLM on), Claude Haiku 4.5, Fish `s2-pro`.
+  The Qwen3-ASR / emotion2vec / `s2.1-pro` configuration added on 2026-09-18
+  has not been re-measured end to end; nothing in this report describes it.
+  See the [Qwen switch record](QWEN_ASR_SWITCH_2026-09-18.zh.md) for what
+  was measured there.
 
 ## TL;DR
 

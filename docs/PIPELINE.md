@@ -38,11 +38,11 @@ to suspect first based on which log line stops appearing.
 │   support: audio/preroll_buffer.py — 300ms history → ASR head        │
 └────────────────────────────┬─────────────────────────────────────────┘
                              ▼
-┌──── Layer 3: ASR — sherpa-onnx streaming zipformer (default) ────────┐
-│   providers/asr/sherpa_stream.py — partial_text() while speaking;    │
-│   final = 0.4s silence flush + input_finished (~20ms)                │
-│   batch fallback: funasr_local.py (SenseVoiceSmall) + speculative    │
-│   ASR pre-run at 300ms silence; emotion sidecar backfills emotion    │
+┌──── Layer 3: ASR — Qwen3-ASR 0.6B MLX 8-bit ────────┐
+│   providers/asr/qwen3_mlx.py — automatic Chinese/English;    │
+│   batch pre-run at 300ms silence; reuse at 500ms if unchanged                │
+│   fallbacks: sherpa_stream (streaming), funasr_local (batch);    │
+│   emotion sidecar runs in the background    │
 │   out: ASRResult(text, language, emotion, is_final)                  │
 └────────────────────────────┬─────────────────────────────────────────┘
                              ▼
@@ -128,7 +128,7 @@ subset to `data/runtime_config.json`.
 | | `min_silence_duration_ms` | 250 | **800** |
 | | `frame_window` | 2 | **3** |
 | | `preroll_ms` | 300 | 300 |
-| `asr` | `provider` | `funasr_local` | **`sherpa_stream`** |
+| `asr` | `provider` | `funasr_local` | **`qwen3_mlx` (Mac YAML)** |
 | | `emotion_sidecar` | true | true |
 | `asr.funasr_local` | `language` | `auto` | **`zh`** |
 | `asr.sherpa_stream` | `repo` | zipformer bilingual zh-en int8 | same |
@@ -355,7 +355,26 @@ syllable isn't clipped.
 
 ## Layer 3 — ASR
 
-### Default engine: sherpa-onnx streaming zipformer — `providers/asr/sherpa_stream.py`
+### Mac deployment: Qwen3-ASR 0.6B — `providers/asr/qwen3_mlx.py`
+
+Local and example YAML select `asr.provider: qwen3_mlx`, with pinned MLX 8-bit
+weights and automatic Chinese/English detection independent of persona language.
+Install `pip install -e ".[qwen-mlx]"`; tested on Apple Silicon / macOS 26.
+The schema retains sherpa as the portable default for older configs that omit it.
+
+A single native worker serializes shared model loading, warm-up and inference,
+including after an asyncio waiter is cancelled. Each speaker buffers separate
+48k mono int16 PCM, resampled to 16k on the worker. At 300ms silence, speculation
+transcribes an immutable snapshot; at the 500ms endpoint it is reused only if no
+new audio arrived. Otherwise finalization runs on the updated audio. Both normal
+finalization and speculation adoption retain PCM for background emotion analysis.
+
+This batch provider has no streaming partials. Local/example `speculative_llm`
+is disabled; previous partial-driven LLM latency benefits do not apply. Discord
+end-to-end latency has not been remeasured for this deployment. See the
+[deployment record](QWEN_ASR_SWITCH_2026-09-18.zh.md).
+
+### Streaming fallback: sherpa-onnx zipformer — `providers/asr/sherpa_stream.py`
 
 `asr.provider = sherpa_stream`. Bilingual zh-en zipformer, int8
 (~100MB, auto-downloaded from HF). Recognizes audio **as it arrives**:
@@ -401,12 +420,18 @@ executor (blocking), and parses `<|tag|>` output via
 
 ### Emotion sidecar — `bot.py:_spawn_emotion_sidecar`
 
-With streaming ASR active and `asr.emotion_sidecar: true`, each accepted
-utterance's saved PCM is re-run through a shared SenseVoice instance **in
-the background**. The result is written to `session.last_emotion[user_id]`
-and takes effect on the **next** turn — this turn's LLM message is already
-sent before the sidecar finishes. It never blocks the reply. The consumer
-prefers a real per-turn emotion (batch path) over the sidecar cache.
+With Qwen or streaming ASR active and `asr.emotion_sidecar: true`, each accepted
+utterance's saved PCM is analyzed **in the background**. Local/example config
+selects `asr.emotion_provider: emotion2vec`; omitted settings preserve SenseVoice
+for compatibility. The pinned emotion2vec+ Base classifier returns seven supported
+emotions; unknown classes or scores below `emotion2vec.min_confidence` (0.5) map
+to NEUTRAL. Scores are not calibrated probabilities. A primary error latches the
+backend to SenseVoice until restart; selecting `sensevoice` explicitly rolls back.
+
+Results are written to `session.last_emotion[user_id]`. The LLM uses the latest
+completed result, which may lag this utterance; there is no same-turn wait or
+later message injection. The consumer prefers non-NEUTRAL per-turn SenseVoice emotion over this cache;
+Qwen supplies text while the sidecar supplies emotion. See [measured results](EMOTION_UPGRADE_2026-09-18.md).
 
 ---
 

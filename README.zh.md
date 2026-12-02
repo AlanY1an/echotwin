@@ -1,12 +1,14 @@
+> 2026-09-18：本机与示例配置已切换为 **Qwen3-ASR 0.6B MLX 8-bit**，中英自动辨识，配合 300ms 停顿预辨识和后台情绪分析。需要 Apple Silicon / macOS 26 与 `qwen-mlx` 依赖。下方原有延迟数字和 streaming partial 说明属于旧 sherpa 配置，不能当作 Qwen 端到端成绩。[切换与回退说明](docs/QWEN_ASR_SWITCH_2026-09-18.zh.md)。
+
 [English](README.md) | **简体中文**
 
 # EchoTwin
 
 *用克隆声和你语聊的 AI Discord 语音 bot——给一个声音造一个回声双生。*
 
-Discord 全双工实时语音 bot。Fish Audio 克隆声音 TTS + Claude Haiku 4.5 LLM(支持 tool calling)+ 本地流式 ASR(sherpa-onnx zipformer,边说边出 partial)+ Silero VAD。
+Discord 全双工实时语音 bot。Fish Audio 克隆声音 TTS + Claude Haiku 4.5 LLM(支持 tool calling)+ 本地 Qwen3-ASR 0.6B(MLX 8-bit，中英整段辨识 + 停顿预辨识)+ Silero VAD。
 
-**当前最稳的体验:一对一语音对话。** 进频道直接说话,克隆声回复很快:~0.6 s 先出声,完整回复管线中位 ~1.2 s(ASR 19 ms / LLM ~970 ms / Fish TTS 174 ms——实测可复现,见[反应速度](#反应速度))——投机执行(ASR/LLM)、TTS 连接预开、垫话缓存共同发力。支持打断、工具调用(时间/日期/天气)、人格热切换、逐轮记账 + 预算封顶。
+**当前最稳的体验:一对一语音对话。** 进频道直接说话,克隆声回复很快。在 sherpa-onnx 流式 ASR 配置下(2026-07-10 实测):~0.6 s 先出声,完整回复管线中位 ~1.2 s(ASR 19 ms / LLM ~970 ms / Fish TTS 174 ms——实测可复现,见[反应速度](#反应速度))。Qwen3-ASR 配置尚未重测端到端延迟,这些数字不适用于它——投机执行(ASR/LLM)、TTS 连接预开、垫话缓存共同发力。支持打断、工具调用(时间/日期/天气)、人格热切换、逐轮记账 + 预算封顶。
 
 **实验性:organic 多人模式。** 群聊频道里由三层受话判定决定每句话是不是对 bot 说的:查表反射秒判明显情况,歧义句交给快速 LLM 仲裁(Groq qwen3-32b,~350ms,读着房间最近转写判),启发式规则集兜底。被拒绝的闲聊进滚动旁听转写,让接住的回复有语境;开放提问先让真人接;播音期间积压的发言合并成一轮。默认开启、可正常使用,但仍在积极开发中——偶尔会在"该不该说话"上判断失误。
 
@@ -19,9 +21,9 @@ Discord 全双工实时语音 bot。Fish Audio 克隆声音 TTS + Claude Haiku 4
 git clone https://github.com/AlanY1an/echotwin.git
 cd echotwin
 python3.11 -m venv .venv && source .venv/bin/activate
-pip install -e ".[dev]"
+pip install -e ".[dev,qwen-mlx]"
 
-# 2. 下载本地模型(VAD + SenseVoice + 中英流式 ASR,共 ~440MB)
+# 2. 下载本地模型(VAD + SenseVoice + 回退 ASR + Qwen 8-bit + emotion2vec,约 3GB)
 bash scripts/download_models.sh
 
 # 3. 配置
@@ -72,7 +74,7 @@ TEST_GUILD_ID=<你的测试 guild id> python -m echotwin
 
 ### 语音对话
 
-`/join` 后直接开口说话,bot 自动 VAD → 流式 ASR → 受话判定 → LLM(可调工具)→ 用克隆声回。
+`/join` 后直接开口说话,bot 自动 VAD → ASR → 受话判定 → LLM(可调工具)→ 用克隆声回。
 
 - **Organic 多人模式**(`bot.organic.enabled`,默认开):对话进行中不需要唤醒词。叫名字(句首尾)或二人世界永远秒接;歧义句由 LLM 仲裁读着房间最近几句转写来判;被拒绝的话进旁听上下文而不是丢弃。对全场的开放提问("有人知道…吗")先等 ~1.5 秒,没真人接才自荐回答。bot 播音期间排队的发言会合并成一轮统一回应。
 - **多人安全**:Discord 自带分轨;per-user VAD/ASR;共享队列串行回复。
@@ -144,6 +146,8 @@ GET /stats.json    → {uptime_seconds, guilds, active_sessions}
 | 打断后语音连接静默断开 | `audio/voice_recv_patch.py` 已 patch;如果再次出现,`/leave` + `/join` 可恢复 |
 
 ## 反应速度
+
+> **这些数字对应哪套配置:** 本节全部数据于 2026-07-10 在 `asr.provider: sherpa_stream`(流式 partial + 投机 LLM)、Claude Haiku 4.5、Fish `s2-pro` 下测得。当前 `config.example.yaml` 选用 `qwen3_mlx`(整段辨识,无流式 partial,`speculative_llm` 关闭)与 `s2.1-pro`;这套配置的 Discord 端到端延迟**尚未重测**。它的分项实测见 [Qwen 切换记录](docs/QWEN_ASR_SWITCH_2026-09-18.zh.md)、[情绪旁路 A/B](docs/EMOTION_UPGRADE_2026-09-18.md)、[LLM/TTS A/B](docs/UPGRADE_RESULTS_2026-09-18.md)。要复现下面的数字,请设 `asr.provider: sherpa_stream` 且 `bot.speculative_llm: true`。
 
 这里的延迟分两种性质,我们分开报——有一部分等待是**对话设计**,不是管线慢。
 

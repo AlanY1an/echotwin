@@ -35,10 +35,10 @@
 │   配套: audio/preroll_buffer.py — 300ms 历史 → ASR 头              │
 └────────────────────────────┬─────────────────────────────────────────┘
                              ▼
-┌──── Layer 3: ASR — sherpa-onnx 流式 zipformer(默认)────────────────┐
-│   providers/asr/sherpa_stream.py — 边说边出 partial_text();         │
-│   final = 0.4s 静音 flush + input_finished(~20ms)                   │
-│   批式回退: funasr_local.py (SenseVoiceSmall) + 300ms 静默投机 ASR; │
+┌──── Layer 3: ASR — Qwen3-ASR 0.6B MLX 8-bit────────────────┐
+│   providers/asr/qwen3_mlx.py — 中英自动检测，整段辨识;         │
+│   300ms 停顿预辨识，500ms 确认句尾后复用未过期结果                   │
+│   回退: sherpa_stream（串流）或 funasr_local（批式）; │
 │   emotion sidecar 旁路补情绪                                         │
 │   输出: ASRResult(text, language, emotion, is_final)                 │
 └────────────────────────────┬─────────────────────────────────────────┘
@@ -124,7 +124,7 @@ Owner slash 命令把一小部分持久化到 `data/runtime_config.json`。
 | | `min_silence_duration_ms` | 250 | **800** |
 | | `frame_window` | 2 | **3** |
 | | `preroll_ms` | 300 | 300 |
-| `asr` | `provider` | `funasr_local` | **`sherpa_stream`** |
+| `asr` | `provider` | `funasr_local` | **`qwen3_mlx` (Mac YAML)** |
 | | `emotion_sidecar` | true | true |
 | `asr.funasr_local` | `language` | `auto` | **`zh`** |
 | `asr.sherpa_stream` | `repo` | zipformer 双语 zh-en int8 | 同左 |
@@ -335,7 +335,23 @@ VAD 结果**只用作喂 ASR 的噪声门控**,端点检测在 Layer 1 的 watch
 
 ## Layer 3 — ASR
 
-### 默认引擎:sherpa-onnx 流式 zipformer — `providers/asr/sherpa_stream.py`
+### Mac 部署：Qwen3-ASR 0.6B — `providers/asr/qwen3_mlx.py`
+
+本机与示例 YAML 选择 `asr.provider: qwen3_mlx`，使用固定版本的 MLX 8-bit
+权重。中文、英文和混说自动检测，不按 persona 强制识别语言。安装
+`pip install -e ".[qwen-mlx]"`；此组合在 Apple Silicon / macOS 26 验证。
+未指定 provider 的旧配置仍默认 sherpa，便于其他平台继续运行。
+
+48k mono int16 PCM 在独立线程重采样为 16k；共享模型的加载、暖机和推理
+都在同一个 native worker 串行执行。取消等待不会导致两个 Metal 推理重叠。
+每人单独保存音讯；停顿 300ms 时 `speculate()` 处理快照，500ms 句尾仅在没有
+新音讯时复用结果，否则重跑。正常结束与预辨识命中都保留 PCM 给情绪旁路。
+
+这是整段 ASR，没有 streaming partial；`speculative_llm` 在本机和示例配置
+关闭。旧串流 LLM 提前请求的收益不能套用，尚未重测 Discord 端到端延迟。
+详见[部署记录](QWEN_ASR_SWITCH_2026-09-18.zh.md)。
+
+### 串流回退:sherpa-onnx zipformer — `providers/asr/sherpa_stream.py`
 
 `asr.provider = sherpa_stream`。双语 zh-en zipformer,int8(~100MB,HF
 自动下载)。音频**边到边识别**:
@@ -377,11 +393,16 @@ sidecar。
 
 ### Emotion sidecar — `bot.py:_spawn_emotion_sidecar`
 
-流式 ASR 生效且 `asr.emotion_sidecar: true` 时,每条被接受话语的留存 PCM
-会**后台**再过一遍共享的 SenseVoice。结果写进
-`session.last_emotion[user_id]`,**下一轮**才生效 — 本轮的 LLM 消息在
-sidecar 跑完前就已发出,绝不阻塞回复。consumer 取情绪时,本轮真实情绪
-(批式路径)优先于 sidecar 缓存。
+Qwen 或流式 ASR 生效且 `asr.emotion_sidecar: true` 时,每条被接受话语的留存 PCM
+会在**后台**分析。本机和示例配置使用 `asr.emotion_provider: emotion2vec`;
+省略此项的旧配置仍用 SenseVoice。固定版本的 emotion2vec+ Base 输出情绪标签;
+未知类别或分数低于 `emotion2vec.min_confidence` (0.5) 时使用 NEUTRAL。
+分数未经概率校准。新模型出错会自动切回 SenseVoice,直到下次重启;
+手动设为 `sensevoice` 并重启也可回退。
+
+结果写进 `session.last_emotion[user_id]`,LLM 使用最近完成的结果,可能落后于
+当句。此路径不等待当句情绪,也不向已发出的请求补送消息。SenseVoice 的当句
+非 NEUTRAL 情绪优先于背景缓存；Qwen 的情绪来自旁路。详见[实测报告](EMOTION_UPGRADE_2026-09-18.md)。
 
 ---
 

@@ -9,6 +9,11 @@
   LLM 往返还会更快)。
 - 下面每个数字都可复现:`scripts/bench_latency.py` 与
   `scripts/bench_llm_models.py`。
+- **测量配置:** `asr.provider: sherpa_stream`(sherpa-onnx 流式 zipformer,
+  投机 LLM 开启)、Claude Haiku 4.5、Fish `s2-pro`。2026-09-18 加入的
+  Qwen3-ASR / emotion2vec / `s2.1-pro` 配置尚未重测端到端延迟,本报告的
+  数字不适用于它;该配置的分项实测见
+  [Qwen 切换记录](QWEN_ASR_SWITCH_2026-09-18.zh.md)。
 
 ## 太长不看
 

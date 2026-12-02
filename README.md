@@ -1,3 +1,5 @@
+> 2026-09-18: Local and example configs now use **Qwen3-ASR 0.6B MLX 8-bit**, with automatic Chinese/English detection, 300ms silence speculation and background emotion analysis. Requires Apple Silicon / macOS 26 and the `qwen-mlx` extra. The earlier latency figures and streaming-partial descriptions below refer to the sherpa configuration, not Qwen end-to-end results. [Deployment and rollback](docs/QWEN_ASR_SWITCH_2026-09-18.zh.md).
+
 **English** | [简体中文](README.zh.md)
 
 # EchoTwin
@@ -14,9 +16,9 @@ https://github.com/AlanY1an/echotwin/raw/main/docs/media/echotwin-demo.mp4
 
 > If the inline player doesn't load, [download / view the clip directly](docs/media/echotwin-demo.mp4).
 
-Full-duplex realtime Discord voice bot. Fish Audio cloned-voice TTS + Claude Haiku 4.5 LLM (with tool calling) + local streaming ASR (sherpa-onnx zipformer, partials while you speak) + Silero VAD.
+Full-duplex realtime Discord voice bot. Fish Audio cloned-voice TTS + Claude Haiku 4.5 LLM (with tool calling) + local Qwen3-ASR 0.6B (MLX 8-bit, bilingual batch recognition with silence speculation) + Silero VAD.
 
-**What it does best today: one-on-one voice conversation.** Join a channel, talk naturally, get cloned-voice replies fast: first voice in ~0.6 s, full reply pipeline ~1.2 s median (ASR 19 ms / LLM ~970 ms / Fish TTS 174 ms — measured, reproducible, see [Latency](#latency)) — speculative ASR/LLM execution, pre-opened TTS sockets, and cached fillers do the work. Barge-in, tool calls (time/date/weather), hot-swappable personas, per-turn cost tracking with budget caps.
+**What it does best today: one-on-one voice conversation.** Join a channel, talk naturally, get cloned-voice replies fast. On the sherpa-onnx streaming-ASR configuration (measured 2026-07-10): first voice in ~0.6 s, full reply pipeline ~1.2 s median (ASR 19 ms / LLM ~970 ms / Fish TTS 174 ms — measured, reproducible, see [Latency](#latency)). The Qwen3-ASR configuration has not been re-measured end to end, so these figures do not describe it — speculative ASR/LLM execution, pre-opened TTS sockets, and cached fillers do the work. Barge-in, tool calls (time/date/weather), hot-swappable personas, per-turn cost tracking with budget caps.
 
 **Experimental: organic multi-party mode.** In group channels, a three-layer addressee pipeline decides whether each utterance is directed at the bot — table-lookup reflexes settle the obvious cases instantly, ambiguous ones go to a fast LLM arbiter (Groq qwen3-32b, ~350ms, reading the room's recent transcript), and a golden-set-tested heuristic ruleset backstops failures. Rejected chatter feeds a rolling ambient transcript so accepted replies land in context; open questions yield the floor to humans first; utterances queued during playback merge into one reply. It works and ships on by default, but it's under active development — expect occasional wrong calls about when to speak.
 
@@ -31,9 +33,9 @@ The product surface is Chinese-first (personas, prompts, test data); code and do
 git clone https://github.com/AlanY1an/echotwin.git
 cd echotwin
 python3.11 -m venv .venv && source .venv/bin/activate
-pip install -e ".[dev]"
+pip install -e ".[dev,qwen-mlx]"
 
-# 2. Download local models (VAD + SenseVoice + streaming ASR zh/en, ~440 MB)
+# 2. Download local models (VAD + SenseVoice + fallback ASR + Qwen 8-bit + emotion2vec, ~3 GB)
 bash scripts/download_models.sh
 
 # 3. Configure
@@ -85,7 +87,7 @@ All slash command labels are localized — Discord shows them in your client lan
 
 ### Voice conversation
 
-After `/join`, just talk — the bot pipelines VAD → streaming ASR → addressee decision → LLM (with tools) → cloned-voice TTS automatically.
+After `/join`, just talk — the bot pipelines VAD → ASR → addressee decision → LLM (with tools) → cloned-voice TTS automatically.
 
 - **Organic multi-party mode** (`bot.organic.enabled`, default on): no wake word needed once a conversation is going. Calling the bot's name (sentence edge) or being alone with it always gets an instant reply; ambiguous utterances are judged by an LLM arbiter that reads the last few lines of room chatter; rejected speech is eavesdropped into context instead of discarded. Open questions to the room ("有人知道…吗") wait ~1.5s and self-select only if no human answers. Utterances queued while the bot is talking merge into one combined reply.
 - **Multi-user safe**: Discord delivers one track per speaker; per-user VAD/ASR; a shared queue serializes replies.
@@ -158,6 +160,8 @@ The addressee heuristics are acceptance-tested against a golden set of ~70 label
 
 ## Latency
 
+> **Which configuration these numbers describe:** everything in this section was measured on 2026-07-10 with `asr.provider: sherpa_stream` (streaming partials + speculative LLM), Claude Haiku 4.5 and Fish `s2-pro`. The current `config.example.yaml` selects `qwen3_mlx` (batch ASR, no streaming partials, `speculative_llm` off) and `s2.1-pro`; Discord end-to-end latency has **not** been re-measured for that setup. Component-level measurements for it are in the [Qwen switch record](docs/QWEN_ASR_SWITCH_2026-09-18.zh.md), the [emotion sidecar A/B](docs/EMOTION_UPGRADE_2026-09-18.md) and the [LLM/TTS A/B](docs/UPGRADE_RESULTS_2026-09-18.md). To reproduce the numbers below, set `asr.provider: sherpa_stream` and `bot.speculative_llm: true`.
+
 Latency here comes in two kinds, and we report them separately — some of the wait is **conversation design**, not pipeline cost.
 
 **Deliberate waits (by design, not slowness):**
@@ -203,7 +207,7 @@ PRs welcome — see [CONTRIBUTING.md](CONTRIBUTING.md) for setup and the areas w
 1. **Fish Audio uses msgpack** over WebSocket — JSON does not work (verified empirically).
 2. **Discord audio frames are 20 ms Opus @ 48 kHz**; Silero VAD downsamples to 16 kHz internally.
 3. **Per-user VAD/ASR instances** (Discord delivers a track per speaker); a shared utterance queue serializes LLM/TTS, merging anything queued during playback into one reply.
-4. **Streaming ASR + speculation**: sherpa-onnx zipformer emits partials while the user speaks; a stable partial that the reflex layer would accept pre-opens the LLM stream, so the reply often starts generating before the user finishes (llm_first_delta ≈ 0 on a hit).
+4. **Streaming ASR + speculation** (`asr.provider: sherpa_stream`): sherpa-onnx zipformer emits partials while the user speaks; a stable partial that the reflex layer would accept pre-opens the LLM stream, so the reply often starts generating before the user finishes (llm_first_delta ≈ 0 on a hit).
 5. **Three-layer addressee decision**: table-lookup reflexes (zero cost, ~80% of traffic) → LLM arbiter with room context for the gray zone (few-shot prompting is load-bearing; zero-shot is near chance) → heuristic scoring fallback gated by the golden set. Semantic judgment is never encoded as regex rules.
 6. **Ambient transcript is context, not memory**: rejected speech feeds a rolling room transcript injected into the next accepted turn (fresh ≤120s), then stripped before committing to history.
 7. **Speakability gate**: chunks with no synthesizable content (`\n`, emotion-tag-only, punctuation-only) are never pushed to Fish — an empty chunk makes Fish terminate the whole stream and silences the rest of the reply.
