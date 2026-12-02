@@ -82,3 +82,26 @@ def test_ascii_punctuation_chunks():
     assert any(s.endswith("!") for s in out), f"'!' must cut a chunk: {out!r}"
     assert any(s.endswith("?") for s in out), f"'?' must cut a chunk: {out!r}"
     assert joined == "Sure! It's 3pm now? Right; ok."
+
+
+def test_chinese_comma_starts_speech_without_waiting_for_character_cap():
+    c = SentenceChunker()
+    assert c.feed("嗯，") == ["嗯，"]
+    assert c.feed("你今天过得好吗？") == ["你今天过得好吗？"]
+
+
+def test_first_chunk_never_splits_voice_tag_or_english_word():
+    c = SentenceChunker()
+    text = "[whispers sweetly] That sounds wonderful today."
+    chunks = []
+    for ch in text:
+        chunks.extend(c.feed(ch))
+    chunks.append(c.flush())
+    assert "".join(chunks) == text
+    assert chunks[0] == "[whispers sweetly] That sounds "
+
+
+def test_long_split_tag_does_not_emit_before_speakable_text():
+    c = SentenceChunker()
+    assert c.feed("[laughing, very softly") == []
+    assert c.feed("] Hello!") == ["[laughing, very softly] Hello!"]
