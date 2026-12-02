@@ -51,6 +51,13 @@ def test_missing_required_field_raises(tmp_path):
         load_config(cfg_file)
 
 
+def test_duplicate_yaml_settings_are_rejected(tmp_path):
+    cfg_file = tmp_path / "duplicate.yaml"
+    cfg_file.write_text("llm:\n  groq_chat:\n    max_tokens: 800\n    max_tokens: 100\n")
+    with pytest.raises(ValueError, match="Duplicate YAML key 'max_tokens' on line 4"):
+        load_config(cfg_file)
+
+
 def test_endpoint_tuning_defaults():
     """Endpoint detection params are configurable; defaults moved from hardcoded 800ms/200ms to 600ms/100ms."""
     from echotwin.config import BotCfg

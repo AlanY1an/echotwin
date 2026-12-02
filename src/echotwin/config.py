@@ -227,8 +227,24 @@ def _walk(obj: Any) -> Any:
     return _resolve_env(obj)
 
 
+class _UniqueKeyLoader(yaml.SafeLoader):
+    """Reject silent overrides such as two different max_tokens values."""
+
+    def construct_mapping(self, node, deep=False):
+        keys = set()
+        for key_node, _ in node.value:
+            # Merge keys are handled by SafeLoader; explicit overrides remain legal.
+            if key_node.tag == "tag:yaml.org,2002:merge":
+                continue
+            key = self.construct_object(key_node, deep=deep)
+            if key in keys:
+                raise ValueError(f"Duplicate YAML key {key!r} on line {key_node.start_mark.line + 1}")
+            keys.add(key)
+        return super().construct_mapping(node, deep=deep)
+
+
 def load_config(path: Path | str) -> Config:
-    raw = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    raw = yaml.load(Path(path).read_text(encoding="utf-8"), Loader=_UniqueKeyLoader)
     raw = _walk(raw)
     return Config.model_validate(raw)
 
