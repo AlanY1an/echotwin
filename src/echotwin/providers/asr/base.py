@@ -26,8 +26,8 @@ class ASRProvider(ABC):
         """Initialize connection / model."""
 
     @abstractmethod
-    async def feed_audio(self, opus_packet: bytes) -> None:
-        """Feed an Opus 48kHz mono frame from Discord."""
+    async def feed_audio(self, pcm_48k_mono: bytes) -> None:
+        """Feed decoded 48kHz mono int16 PCM from Discord."""
 
     @abstractmethod
     async def end_utterance(self) -> Optional[ASRResult]:

@@ -43,6 +43,14 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8.0", "pytest-asyncio>=0.24", "pytest-mock>=3.14"]
+# Tested together on Apple Silicon / macOS 26. Install for asr.provider=qwen3_mlx.
+qwen-mlx = [
+    "mlx-audio==0.5.4; sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "mlx==0.32.2; sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "mlx-metal==0.32.2; sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "transformers==5.17.0; sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "tokenizers==0.23.2; sys_platform == 'darwin' and platform_machine == 'arm64'",
+]
 
 [project.scripts]
 echotwin = "echotwin.__main__:main"

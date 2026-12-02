@@ -66,6 +66,9 @@ def resolve_sherpa_repo(configured: str, language: str) -> tuple[str, list[str] 
 
 def make_asr(cfg: Config, language: str = "zh") -> ASRProvider:
     name = cfg.asr.provider
+    if name == "qwen3_mlx":
+        from .asr.qwen3_mlx import Qwen3MLXASR
+        return Qwen3MLXASR(max_tokens=cfg.asr.qwen3_mlx.max_tokens)
     if name == "funasr_local":
         f = cfg.asr.funasr_local
         return FunASRLocal(
