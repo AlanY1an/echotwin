@@ -18,14 +18,15 @@ from __future__ import annotations
 
 import json
 import re
+import asyncio
 from typing import AsyncIterator
 
 import aiohttp
 from loguru import logger
+from .http import PooledHTTPProvider, cost_prefix_for
 
 from .base import (
     LLMEvent,
-    LLMProvider,
     MessageEnd,
     TextDelta,
     ToolUseEnd,
@@ -111,18 +112,23 @@ def _messages_to_openai(system: str, messages: list[dict]) -> list[dict]:
     return out
 
 
-class GroqChatProvider(LLMProvider):
-    cost_prefix = "groq_qwen3_32b"  # overridden per-model in __init__
+class GroqChatProvider(PooledHTTPProvider):
+    cost_prefix = "groq_gpt_oss_120b"  # overridden per-model in __init__
 
     def __init__(
         self,
         api_key: str,
-        model: str = "qwen/qwen3-32b",
-        max_tokens: int = 300,
+        model: str = "openai/gpt-oss-120b",
+        max_tokens: int = 800,
         temperature: float = 0.7,
         base_url: str = _DEFAULT_URL,
         reasoning_effort: str | None = None,
+        request_timeout_s: float = 12.0,
+        reuse_connections: bool = False,
     ) -> None:
+        # The deployment A/B measured lower latency with fresh Cerebras
+        # connections. Keep pooling opt-in; other endpoints may benefit.
+        super().__init__(reuse_connections=reuse_connections)
         self._api_key = api_key
         self.model = model
         self._max_tokens = max_tokens
@@ -131,8 +137,8 @@ class GroqChatProvider(LLMProvider):
         # Cerebras, …) — same streaming shape, same tool_calls deltas.
         self._url = base_url
         self._reasoning_effort = reasoning_effort
-        # groq_qwen3_32b-style key for the pricing table
-        self.cost_prefix = "groq_" + model.split("/")[-1].replace("-", "_").replace(".", "_")
+        self._request_timeout_s = request_timeout_s
+        self.cost_prefix = cost_prefix_for(base_url, model)
 
     async def stream_chat(
         self,
@@ -156,6 +162,8 @@ class GroqChatProvider(LLMProvider):
             body["tools"] = oai_tools
         if self._reasoning_effort:
             body["reasoning_effort"] = self._reasoning_effort
+        elif "gpt-oss" in self.model.lower():
+            body["reasoning_effort"] = "low"
         elif "qwen" in self.model.lower():
             body["reasoning_effort"] = "none"  # disable thinking — latency killer
 
@@ -176,27 +184,28 @@ class GroqChatProvider(LLMProvider):
         # - Empty completions: gpt-oss occasionally finishes with zero content
         #   and no tool calls. Nothing has been yielded yet in that case, so a
         #   silent re-request (~200ms on Cerebras) is invisible to the user.
-        import asyncio
-        max_retries = 4
-        empty_retries = 2
-        async with aiohttp.ClientSession() as http:
+        max_retries = 1
+        empty_retries = 1
+        async with self.http_session() as http, asyncio.timeout(self._request_timeout_s):
             for attempt in range(max_retries + 1):
                 emitted = False
                 _degen_tail = ""
                 async with http.post(
                     self._url, json=body, headers=headers,
-                    timeout=aiohttp.ClientTimeout(total=60, sock_connect=10),
+                    timeout=aiohttp.ClientTimeout(total=self._request_timeout_s, sock_connect=3),
                 ) as resp:
                     if resp.status == 429 and attempt < max_retries:
                         body_txt = await resp.text()
-                        delay = 1.5 * (attempt + 1)
+                        delay = 0.3
                         m = re.search(r"try again in ([\d.]+)s", body_txt)
                         if m:
                             delay = float(m.group(1)) + 0.3
+                        if delay > 1.0:
+                            raise RuntimeError("LLM rate limit exceeds conversational retry budget")
                         logger.warning(
                             f"[groq_chat] 429 rate-limited, retry {attempt + 1}/{max_retries} in {delay:.1f}s"
                         )
-                        await asyncio.sleep(min(delay, 8.0))
+                        await asyncio.sleep(delay)
                         continue
                     if resp.status != 200:
                         raise RuntimeError(f"Groq HTTP {resp.status}: {await resp.text()}")

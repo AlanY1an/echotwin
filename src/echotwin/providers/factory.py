@@ -107,6 +107,8 @@ def make_llm(cfg: Config) -> LLMProvider:
             temperature=g.temperature,
             base_url=g.base_url,
             reasoning_effort=g.reasoning_effort,
+            request_timeout_s=g.request_timeout_s,
+            reuse_connections=g.reuse_connections,
         )
     raise ValueError(f"Unknown LLM provider: {name}")
 
@@ -127,9 +129,10 @@ def make_arbiter_llm(cfg: Config) -> tuple[LLMProvider, str] | None:
     provider = GroqProvider(
         api_key=g.api_key, model=g.model,
         max_tokens=g.max_tokens, temperature=g.temperature,
+        reasoning_effort=g.reasoning_effort,
+        base_url=g.base_url,
     )
-    prefix = "groq_" + g.model.split("/")[-1].replace("-", "_").replace(".", "_")
-    return provider, prefix
+    return provider, provider.cost_prefix
 
 
 def make_tts(cfg: Config, *, voice_id: str | None = None, persona=None) -> TTSProvider:

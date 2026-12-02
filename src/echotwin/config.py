@@ -131,9 +131,11 @@ class ClaudeHaikuCfg(BaseModel):
 class GroqCfg(BaseModel):
     """Groq (OpenAI-compatible) — organic gray-zone arbitration."""
     api_key: str | None = None
-    model: str = "qwen/qwen3-32b"
-    max_tokens: int = 100
+    model: str = "openai/gpt-oss-120b"
+    max_tokens: int = 512
     temperature: float = 0.0
+    reasoning_effort: str | None = None
+    base_url: str = "https://api.groq.com/openai/v1/chat/completions"
 
 
 class GroqChatCfg(BaseModel):
@@ -141,11 +143,13 @@ class GroqChatCfg(BaseModel):
     Groq, Cerebras, or any /chat/completions endpoint. Separate from the
     arbiter's GroqCfg — different token/temperature needs."""
     api_key: str | None = None
-    model: str = "qwen/qwen3-32b"
-    max_tokens: int = 300
+    model: str = "openai/gpt-oss-120b"
+    max_tokens: int = 800
     temperature: float = 0.7
     base_url: str = "https://api.groq.com/openai/v1/chat/completions"
     reasoning_effort: str | None = None  # e.g. "low" for gpt-oss; None = provider default
+    request_timeout_s: float = Field(default=12.0, ge=1.0, le=60.0)
+    reuse_connections: bool = False
 
 
 class LLMCfg(BaseModel):

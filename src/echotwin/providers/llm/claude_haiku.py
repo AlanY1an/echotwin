@@ -34,6 +34,9 @@ class ClaudeHaikuProvider(LLMProvider):
         self._temp = temperature
         self._cache = enable_prompt_cache
 
+    async def close(self) -> None:
+        await self._client.close()
+
     async def stream_chat(
         self,
         system: str,

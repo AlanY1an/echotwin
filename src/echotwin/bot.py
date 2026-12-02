@@ -108,6 +108,13 @@ class VoiceAgentBot(discord.Client):
         """Effective voice id: config override (if set) wins over persona's."""
         return self.config.tts.fish_audio_stream.voice_id or self.persona.voice_id
 
+    async def close(self) -> None:
+        try:
+            await super().close()
+        finally:
+            await asyncio.gather(*(provider.close() for provider in
+                (self.llm, getattr(self, "arbiter_llm", None)) if provider is not None))
+
     # Max automatic reader restarts per guild before giving up (reset on /join)
     _READER_RESTART_CAP = 5
 
@@ -293,7 +300,7 @@ class VoiceAgentBot(discord.Client):
         # Dedicated LLM for organic gray-zone arbitration (optional; missing key auto-falls back to the conversation LLM)
         from .providers.factory import make_arbiter_llm
         self.arbiter_llm = None
-        self.arbiter_cost_prefix = "claude_haiku_4_5"
+        self.arbiter_cost_prefix = getattr(self.llm, "cost_prefix", "claude_haiku_4_5")
         arb = make_arbiter_llm(self.config)
         if arb is not None:
             self.arbiter_llm, self.arbiter_cost_prefix = arb

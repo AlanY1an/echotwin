@@ -42,6 +42,9 @@ LLMEvent = Union[TextDelta, ToolUseStart, ToolUseInputDelta, ToolUseEnd, Message
 
 
 class LLMProvider(ABC):
+    async def close(self) -> None:
+        """Release provider-owned connections at application shutdown."""
+
     @abstractmethod
     def stream_chat(
         self,

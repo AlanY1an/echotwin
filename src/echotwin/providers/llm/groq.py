@@ -12,22 +12,29 @@ from typing import AsyncIterator
 import aiohttp
 
 from .base import LLMEvent, MessageEnd, TextDelta
+from .http import PooledHTTPProvider, cost_prefix_for
 
 _URL = "https://api.groq.com/openai/v1/chat/completions"
 
 
-class GroqProvider:
+class GroqProvider(PooledHTTPProvider):
     def __init__(
         self,
         api_key: str,
-        model: str = "qwen/qwen3-32b",
-        max_tokens: int = 100,
+        model: str = "openai/gpt-oss-120b",
+        max_tokens: int = 512,
         temperature: float = 0.0,
+        reasoning_effort: str | None = None,
+        base_url: str = _URL,
     ) -> None:
+        super().__init__()
         self._api_key = api_key
         self.model = model
         self._max_tokens = max_tokens
         self._temperature = temperature
+        self._reasoning_effort = reasoning_effort
+        self._url = base_url
+        self.cost_prefix = cost_prefix_for(base_url, model)
 
     async def _post(self, body: dict) -> dict:
         headers = {
@@ -36,9 +43,9 @@ class GroqProvider:
             # Groq sits behind Cloudflare; the default python UA gets 403'd
             "User-Agent": "echotwin/1.0",
         }
-        async with aiohttp.ClientSession() as session:
+        async with self.http_session() as session:
             async with session.post(
-                _URL, json=body, headers=headers,
+                self._url, json=body, headers=headers,
                 timeout=aiohttp.ClientTimeout(total=10),
             ) as resp:
                 data = await resp.json(content_type=None)
@@ -55,7 +62,11 @@ class GroqProvider:
             "max_completion_tokens": self._max_tokens,
             "messages": [{"role": "system", "content": system}, *messages],
         }
-        if "qwen" in self.model.lower():
+        if self._reasoning_effort:
+            body["reasoning_effort"] = self._reasoning_effort
+        elif "gpt-oss" in self.model.lower():
+            body["reasoning_effort"] = "low"
+        elif "qwen" in self.model.lower():
             body["reasoning_effort"] = "none"  # disable thinking, otherwise it emits <think> and drags latency
         data = await self._post(body)
         text = data["choices"][0]["message"]["content"] or ""
