@@ -13,16 +13,16 @@ bot:
   listen_only_users: [] # empty = listen to everyone; else only these user IDs
   wake_word_required: false # legacy mode (wake words live in the persona file)
   endpoint_silence_ms: 600 # silence that marks an utterance as finished; raise to 800 if sentences get split
-  endpoint_tick_ms: 100 # endpoint polling granularity
+  endpoint_tick_ms: 20 # endpoint polling granularity
   speculative_asr: true # pre-run recognition at 300ms silence (batch ASR only; streaming has partials)
   speculative_asr_silence_ms: 300
-  speculative_llm: true # pre-open the LLM stream on stable streaming-ASR partials
+  speculative_llm: false # Qwen uses batch ASR speculation; enable this only for streaming partials
   filler_mode: smart # smart = filler phrase only on predicted-slow turns / always / off
   filler_keywords: [] # empty = language defaults by persona (zh: 天气/几点/…, en: weather/time/…)
   organic: # multi-party conversation (no wake word once a conversation is going)
     enabled: true
-    gray_zone: llm # llm = LLM arbitration for ambiguous utterances (falls back to heuristics); heuristic = scoring only
-    arbiter_provider: groq # groq = dedicated Groq client (llm.groq below); "" = reuse the conversation LLM
+    gray_zone: heuristic # llm = LLM arbitration for ambiguous utterances (falls back to heuristics); heuristic = scoring only
+    arbiter_provider: "" # groq = dedicated Groq client (llm.groq below); "" = reuse the conversation LLM
     arbiter_timeout_ms: 1500 # arbitration timeout; heuristic fallback past this
     arbiter_max_per_min: 20 # rate fuse per guild; over-rate falls back to heuristics
     ambient_max_age_s: 120 # eavesdropped room chatter older than this is not injected as context
@@ -52,8 +52,14 @@ vad:
     preroll_ms: 300 # ring buffer prepended on speech start (fixes head-clipping)
 
 asr:
-  provider: sherpa_stream # streaming zipformer (partials while speaking); funasr_local = batch
-  emotion_sidecar: true # streaming mode: SenseVoice side-channel backfills emotion (lags one turn)
+  provider: qwen3_mlx # Qwen3-ASR 0.6B 8-bit, Apple Silicon; install .[qwen-mlx]
+  qwen3_mlx:
+    max_tokens: 256 # language is automatic; sherpa_stream restores the old streaming ASR
+  emotion_sidecar: true # background analysis; replies use the latest completed emotion
+  emotion_provider: emotion2vec # sensevoice = rollback; primary errors also fall back until restart
+  emotion2vec:
+    device: cpu
+    min_confidence: 0.5 # classifier score threshold, not a calibrated probability
   funasr_local:
     model_dir: models/SenseVoiceSmall
     device: cpu # cpu | mps | cuda
@@ -68,23 +74,19 @@ llm:
     temperature: 0.7
     enable_prompt_cache: true
   groq_chat: # OpenAI-compatible main brain (streaming + tools) — Groq, Cerebras, etc.
-    # Measured examples (full persona prompt):
-    #   gpt-oss-120b @ Cerebras, reasoning_effort low: first event ~350-550ms,
-    #     reliable tool calls, persona slightly flatter than Haiku. Best fast option.
-    #   qwen3-32b @ Groq, reasoning none: fast but tool calls unreliable and
-    #     free-tier TPM (~6k) dies after ~3 turns/min.
-    #   zai-glm-4.7 @ Cerebras: best persona among fast models but thinks ~1.5k
-    #     chars per turn → slower than Haiku. Not worth it.
+    # Deployment A/B results: docs/UPGRADE_RESULTS_2026-09-18.md
     api_key: env:CEREBRAS_API_KEY # or env:GROQ_API_KEY with the Groq base_url
     model: gpt-oss-120b
     base_url: https://api.cerebras.ai/v1/chat/completions # default: Groq's endpoint
     reasoning_effort: low # gpt-oss: low/medium/high; qwen: none; omit for others
-    max_tokens: 500
+    max_tokens: 800
     temperature: 0.7
-  groq: # gray-zone arbitration only (~350ms, $0.29/$0.59 per MTok)
+    request_timeout_s: 12
+    reuse_connections: false
+  groq: # Optional arbiter; validate in your room before enabling gray_zone: llm
     api_key: env:GROQ_API_KEY
-    model: qwen/qwen3-32b
-    max_tokens: 100
+    model: openai/gpt-oss-120b
+    max_tokens: 512
     temperature: 0.0
 
 addressee: # legacy detector (used when organic.enabled is false)
@@ -106,7 +108,7 @@ tts:
     api_key: env:FISH_AUDIO_API_KEY
     voice_id: "" # leave empty — comes from the active persona
     fallback_voice_id: ""
-    model: s2-pro
+    model: s2.1-pro
     latency: low
 
 cost:

@@ -9,7 +9,7 @@ dependencies = [
     # can break audio decryption. Verify the patches before bumping these.
     "discord.py==2.7.1",
     "discord-ext-voice-recv==0.5.2a179",
-    "davey==0.1.5",
+    "davey==0.1.6",
     "websockets>=13.0",
     "msgpack>=1.1.0",
     "anthropic>=0.40.0",

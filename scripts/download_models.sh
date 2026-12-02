@@ -45,11 +45,32 @@ ls -lh "$MODELS_DIR"
 # pauses for a download. Repo/file lists come from the factory table.
 echo
 echo "Prefetching streaming ASR models (sherpa zipformer zh + en)…"
-.venv/bin/python - <<'PY'
+"$PROJECT_DIR/.venv/bin/python" - <<'PY'
 from huggingface_hub import snapshot_download
 from echotwin.providers.factory import SHERPA_LANG_REPOS
 for lang, (repo, files) in SHERPA_LANG_REPOS.items():
     print(f"  [{lang}] {repo}")
     snapshot_download(repo, allow_patterns=files)
 print("streaming ASR models cached")
+PY
+
+# Qwen's batch path uses the same pinned MLX weights as the bilingual benchmark.
+"$PROJECT_DIR/.venv/bin/python" - <<'PY'
+import platform
+if platform.system() == "Darwin" and platform.machine() == "arm64":
+    from echotwin.providers.asr.qwen3_mlx import download_model
+    print("Prefetching Qwen3-ASR 0.6B MLX 8-bit (~1GB)…")
+    print(download_model())
+else:
+    print("Qwen MLX requires Apple Silicon; choose asr.provider=sherpa_stream on this host")
+PY
+
+# Pinned emotion classifier for the example config. Keep SenseVoice as fallback.
+echo "Prefetching emotion2vec+ Base (~1.1GB checkpoint)…"
+"$PROJECT_DIR/.venv/bin/python" - <<'PY'
+from huggingface_hub import snapshot_download
+from echotwin.providers.emotion import EMOTION2VEC_REPO, EMOTION2VEC_REVISION
+snapshot_download(EMOTION2VEC_REPO, revision=EMOTION2VEC_REVISION,
+                  allow_patterns=["config.yaml", "configuration.json", "model.pt", "tokens.txt"])
+print("emotion classifier cached")
 PY
